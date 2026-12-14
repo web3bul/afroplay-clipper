@@ -1,0 +1,23 @@
+faster-whisper>=1.1.0
+mediapipe>=0.10.14        # face landmarks + blendshapes (Stage 2); brings opencv-contrib-python
+requests
+pyyaml
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
+# Stage 4 B-roll (SDXL-Lightning). Install PyTorch with CUDA first:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu126
+torch
+diffusers
+transformers
+accelerate
+safetensors
+# Model files (downloaded once, then used offline):
+#   models/face_landmarker.task (~4 MB):
+#     https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task
+#   Hugging Face cache (~7.5 GB): stabilityai/stable-diffusion-xl-base-1.0 (text encoders, tokenizers,
+#   scheduler, unet/config.json only), ByteDance/SDXL-Lightning sdxl_lightning_4step_unet.safetensors,
+#   madebyollin/sdxl-vae-fp16-fix
+# The app (start_clipper.bat): local web interface
+fastapi
+uvicorn
+boto3>=1.34

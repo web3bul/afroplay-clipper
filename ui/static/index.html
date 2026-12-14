@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>AfroPlay Clipper</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23FF6B00'/%3E%3Cpath d='M11 8l14 8-14 8z' fill='%230F0502'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <a class="brand" href="#/new" aria-label="AfroPlay Clipper home">
+      <span class="logo" aria-hidden="true"></span>
+      <span>AfroPlay<b>Clipper</b></span>
+    </a>
+    <nav aria-label="Main">
+      <span class="nav-h">Create</span>
+      <a href="#/new" data-nav="new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New episode</span></a>
+      <a href="#/episodes" data-nav="episodes"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/></svg><span>Episodes</span></a>
+      <span class="nav-h">Share</span>
+      <a href="#/publishing" data-nav="publishing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-3-6.5z"/></svg><span>Publishing</span></a>
+      <span class="nav-h">Setup</span>
+      <a href="#/models" data-nav="models"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/></svg><span>Models</span></a>
+    </nav>
+    <div class="stale" id="stale" role="status" hidden>
+      <strong>Restart needed</strong>
+      <p>The app was updated. Close this app's black window, then open <b>start_clipper.bat</b> again and refresh.</p>
+      <p id="stale-busy" hidden>A job is running, so wait for it to finish first.</p>
+    </div>
+    <div class="modeswitch" id="modeswitch"></div>
+    <div class="side-foot" id="runstate" aria-live="polite"></div>
+  </aside>
+  <main id="view" tabindex="-1"></main>
+</div>
+<div id="toasts" aria-live="assertive"></div>
+<script src="/app.js"></script>
+</body>
+</html>

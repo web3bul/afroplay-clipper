@@ -1,0 +1,7 @@
+Notes on GOOD example clips. Copy this file to notes.txt, drop the clip files in this folder, then add a
+section per clip: a line "## <exact filename>" followed by why it works. Anything above the first "##" is ignored.
+Clips with notes are used first. Supported: .mp4 .mov .mkv .webm .m4a .mp3 .wav
+Keep each note short: it is injected into the clip-selection prompt next to an excerpt of the clip.
+
+## ep03_the_day_we_almost_closed.mp4
+Opens on the worst moment in the first sentence, gives one number, and ends on the lesson. 55s, no filler.

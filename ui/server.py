@@ -1,0 +1,984 @@
+"""Local web app for the clipper. Listens on 127.0.0.1 only: nothing leaves this PC.
+
+Runs the pipeline (run.py) as a separate process so a job can be cancelled cleanly and a crash
+can't take the app down, and reads its progress from the @@PROGRESS lines run.py prints.
+One job runs at a time (the GPU can only handle one); the rest wait in a queue.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from src import config, keyword, llm  # noqa: E402
+from src.util import has_audio, probe  # noqa: E402
+from ui import models as feedmod  # noqa: E402
+from ui import buffer, hosting, publishing, share  # noqa: E402
+
+VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
+STAGES = [  # key, label shown in the app, weight in the overall percentage
+    ("transcribe", "Listen to the episode", 20),
+    ("select", "Pick the best moments", 12),
+    ("copy", "Write the posts", 10),
+    ("edit", "Plan the edits", 5),
+    ("frame", "Follow the speakers", 10),
+    ("broll", "Make B-roll", 13),
+    ("render", "Render the videos", 30),
+]
+KEYS = [k for k, _, _ in STAGES]
+NOISE = re.compile(
+    r"^\s*$|^(W0000|I0000|INFO: Created|WARNING: Logging)|inference_feedback|Loading weights|\[transformers\]|"
+    r"torchvision|clean_up_tokenization|Token indices|huggingface_hub|warnings\.warn|UserWarning|"
+    r"transcribed up to|unauthenticated requests|symlinks")
+
+
+def cfg():
+    return config.load()
+
+
+def workspace():
+    p = Path(cfg().get("ui", {}).get("workspace", "workspace"))
+    p = p if p.is_absolute() else ROOT / p
+    p.mkdir(parents=True, exist_ok=True)
+    return p.resolve()
+
+
+def library_roots():
+    out = []
+    for p in cfg().get("ui", {}).get("extra_library", []) or []:
+        p = Path(p)
+        if p.is_dir():
+            out.append(p.resolve())
+    return out
+
+
+def slug(s, n=30):
+    return re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-")[:n] or "episode"
+
+
+# ---------------------------------------------------------------- jobs
+JOBS, PROCS, QUEUE = {}, {}, []
+LOCK = threading.Lock()
+WORKER = {"thread": None}
+
+
+def blank_stages():
+    return {k: {"state": "pending", "i": None, "n": None, "msg": "", "secs": None} for k in KEYS}
+
+
+def _close_stage(st):
+    """A stage that was running is finished: note how long it took. Pending ones were skipped (saved/cached)."""
+    if st["state"] == "active":
+        st["state"] = "done"
+        st["secs"] = round(time.time() - st.get("t0", time.time()), 1)
+    elif st["state"] == "pending":
+        st["state"] = "skipped"
+
+
+def save_job(job):
+    if job.get("task"):  # adds clips to an episode: that episode's own job.json stays as it is
+        return
+    d = Path(job["out"])
+    d.mkdir(parents=True, exist_ok=True)
+    keep = {k: v for k, v in job.items() if k != "log"}
+    (d / "job.json").write_text(json.dumps(keep, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def percent(job):
+    total = done = 0.0
+    for k, _, w in STAGES:
+        st = job["stages"][k]
+        total += w
+        if st["state"] in ("done", "skipped"):
+            done += w
+        elif st["state"] == "active" and st["n"]:
+            done += w * max(0.0, min(1.0, (st["i"] or 0) / st["n"]))
+    return int(round(100 * done / total))
+
+
+def apply_marker(job, m):
+    s = m.get("stage")
+    if s == "done":
+        for k in KEYS:
+            _close_stage(job["stages"][k])
+        job["message"] = "Finished"
+    elif s in KEYS:
+        idx = KEYS.index(s)
+        for k in KEYS[:idx]:  # everything before this stage is finished, or was skipped (saved/cached)
+            _close_stage(job["stages"][k])
+        if job["stages"][s]["state"] != "active":
+            job["stages"][s]["t0"] = time.time()
+        job["stages"][s].update(state="active", i=m.get("i"), n=m.get("n"), msg=m.get("msg", ""))
+        job["message"] = m.get("msg", "")
+        if job.get("stage") != s:
+            save_job(job)
+        job["stage"] = s
+    job["percent"] = 100 if s == "done" else percent(job)
+
+
+def handle_line(job, line):
+    line = line.rstrip()
+    if line.startswith("@@PROGRESS "):
+        try:
+            apply_marker(job, json.loads(line[len("@@PROGRESS "):]))
+        except ValueError:
+            pass
+        return
+    if NOISE.search(line):
+        return
+    job["log"].append(line)
+    del job["log"][:-600]
+    with open(Path(job["out"]) / ("keyword.log" if job.get("task") else "job.log"), "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def run_job(job):
+    job.update(status="running", started=time.time(), stages=blank_stages(), percent=0, message="Starting")
+    save_job(job)
+    cmd = [sys.executable, str(ROOT / "run.py"), job["video"], "--out", job["out"]]
+    if job.get("guest"):
+        cmd += ["--guest", job["guest"]]
+    if job.get("guest_title"):
+        cmd += ["--guest-title", job["guest_title"]]
+    if job.get("tags"):
+        cmd += ["--tags", json.dumps(job["tags"], ensure_ascii=False)]
+    if job.get("max_clips"):
+        cmd += ["--clips", str(job["max_clips"])]
+    if job.get("formats"):
+        cmd += ["--formats", ",".join(job["formats"])]
+    if job.get("crop_bottom"):
+        cmd += ["--crop-bottom", str(job["crop_bottom"])]
+    if job.get("no_captions"):
+        cmd += ["--no-captions"]
+    if job.get("skip_llm"):
+        cmd += ["--skip-llm"]
+    if job.get("keyword"):
+        cmd += ["--keyword", job["keyword"]]
+        if job.get("at"):
+            cmd += ["--at", ",".join(f"{t:.2f}" for t in job["at"])]
+        if job.get("ranges"):
+            cmd += ["--ranges", ",".join(f"{a:.2f}-{b:.2f}" for a, b in job["ranges"])]
+    cmd += ["--mode", job.get("mode") or "offline"]  # fixed when the job was created, not when it starts
+    env = dict(os.environ, CLIPPER_PROGRESS="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1",
+               HF_HUB_DISABLE_SYMLINKS_WARNING="1")
+    try:
+        proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                encoding="utf-8", errors="replace", bufsize=1,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError as e:
+        job.update(status="failed", error=str(e), finished=time.time())
+        save_job(job)
+        return
+    PROCS[job["id"]] = proc
+    job["pid"] = proc.pid
+    for line in proc.stdout:  # universal newlines: carriage-return progress updates arrive as lines
+        handle_line(job, line)
+    rc = proc.wait()
+    PROCS.pop(job["id"], None)
+    job["finished"] = time.time()
+    if job.get("cancel"):
+        job.update(status="cancelled", message="Cancelled")
+    elif rc == 0:
+        job.update(status="done", percent=100, message="Finished")
+    else:
+        tail = [x for x in job["log"] if x.strip()][-6:]
+        if job.get("keyword") and any("No new clips were made" in x for x in tail):
+            job.update(status="failed", message="No new clips were made",
+                       error=next(x for x in tail if "No new clips were made" in x))
+        elif any("didn't find any good clips" in x for x in tail):
+            job.update(status="failed", message="No clips found in this video",
+                       error="The model didn't find a moment that passed the quality checks. This is normal for a short "
+                             "or low-energy video. Try a longer episode, or one with a clearer story or claim.")
+        else:
+            job.update(status="failed", error="\n".join(tail) or f"The pipeline stopped (exit code {rc}).",
+                       message="Something went wrong")
+    if job["status"] in ("failed", "cancelled"):
+        for st in job["stages"].values():
+            if st["state"] == "active":
+                st["state"] = "failed"
+    if job["status"] != "done":
+        try:
+            llm.unload(cfg().llm)  # make sure the language model gives its memory back
+        except Exception:
+            pass
+    save_job(job)
+
+
+def worker():
+    while True:
+        with LOCK:
+            job = next((JOBS[i] for i in QUEUE if JOBS[i]["status"] == "queued"), None)
+            if job:
+                QUEUE.remove(job["id"])
+        if not job:
+            WORKER["thread"] = None
+            return
+        run_job(job)
+
+
+def kick():
+    with LOCK:
+        if WORKER["thread"] is None or not WORKER["thread"].is_alive():
+            WORKER["thread"] = threading.Thread(target=worker, daemon=True)
+            WORKER["thread"].start()
+
+
+def load_history():
+    for p in workspace().glob("*/job.json"):
+        try:
+            j = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if j.get("status") in ("running", "queued"):
+            j.update(status="interrupted", message="The app was closed while this was running")
+        j.setdefault("log", [])
+        log = p.parent / "job.log"
+        if log.exists():
+            j["log"] = log.read_text(encoding="utf-8", errors="replace").splitlines()[-300:]
+        JOBS[j["id"]] = j
+
+
+def public(job, tail=200):
+    out = {k: v for k, v in job.items() if k not in ("log", "pid")}
+    out["log"] = job["log"][-tail:]
+    out["stage_list"] = [{"key": k, "label": lab, **job["stages"][k]} for k, lab, _ in STAGES]
+    return out
+
+
+# ---------------------------------------------------------------- episodes
+def episodes():
+    """Finished and running work: this app's jobs plus any extra library folders (read-only imports)."""
+    out = {}
+    for j in JOBS.values():
+        if j.get("task"):
+            continue
+        out[j["id"]] = {"id": j["id"], "title": j["title"], "dir": j["out"], "status": j["status"],
+                        "created": j["created"], "job": True}
+    for root in library_roots():
+        for d in sorted(root.iterdir()):
+            if d.is_dir() and (d / "selection.json").exists() and not (d / "job.json").exists():
+                eid = "x-" + slug(f"{root.name}-{d.name}", 60)
+                out[eid] = {"id": eid, "title": d.name.replace("_", " "), "dir": str(d), "status": "imported",
+                            "created": (d / "selection.json").stat().st_mtime, "job": False}
+    for e in out.values():
+        sel = Path(e["dir"]) / "selection.json"
+        try:
+            e["clips"] = len(json.loads(sel.read_text(encoding="utf-8"))) if sel.exists() else 0
+        except ValueError:
+            e["clips"] = 0
+    return sorted(out.values(), key=lambda e: -e["created"])
+
+
+def episode_dir(eid):
+    for e in episodes():
+        if e["id"] == eid:
+            return Path(e["dir"]).resolve()
+    raise HTTPException(404, "Episode not found")
+
+
+def clip_details(d):
+    sel = d / "selection.json"
+    clips = json.loads(sel.read_text(encoding="utf-8")) if sel.exists() else []
+    out = []
+    for i, c in enumerate(clips, 1):
+        files = {f: f"clip_{i:02d}_{f}.mp4" for f in ("vertical", "landscape") if (d / f"clip_{i:02d}_{f}.mp4").exists()}
+        copy = d / f"clip_{i:02d}_copy.md"
+        copy_md = copy.read_text(encoding="utf-8") if copy.exists() else ""
+        out.append({
+            "n": i, "title": c.get("title", ""), "start": c.get("start"), "end": c.get("end"),
+            "score": c.get("score"), "hook": c.get("hook", ""), "hook_type": c.get("hook_type", ""),
+            "clip_type": c.get("clip_type", ""), "audience": c.get("audience", []), "reason": c.get("reason", ""),
+            "warnings": c.get("warnings", []), "files": files,
+            "copy": copy_md, "share": share.parse(copy_md, c.get("title", "")),
+            "broll": [{"t": t, "prompt": p, "key": k} for t, p, k in (c.get("stage4") or {}).get("broll", [])],
+            "music": (c.get("stage4") or {}).get("music"),
+        })
+    return out
+
+
+# ---------------------------------------------------------------- app
+def _code_mtime():
+    """Newest change time of the Python files this app runs from. The page itself (HTML, JS, CSS) is
+    always re-read from disk, but Python code is only read when the app starts."""
+    files = [*ROOT.glob("src/*.py"), *ROOT.glob("ui/*.py"), ROOT / "run.py", ROOT / "app.py"]
+    return max((f.stat().st_mtime for f in files if f.exists()), default=0.0)
+
+
+BOOT_MTIME = _code_mtime()
+
+app = FastAPI(title="AfroPlay Clipper", docs_url=None, redoc_url=None)
+
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+
+
+@app.middleware("http")
+async def protect(request: Request, call_next):
+    """Keep other websites from driving this app (matters now that it can hold a Buffer key).
+
+    - Host must be the local address, which blocks DNS-rebinding.
+    - A change request (POST/PUT/DELETE) must carry X-Clipper, which a web page on another
+      site cannot add without the browser asking this app's permission first.
+    - An Origin header, when sent, must be this app itself.
+    """
+    hostport = request.headers.get("host") or ""
+    host = hostport if hostport.endswith("]") else hostport.rsplit(":", 1)[0]
+    if host not in LOCAL_HOSTS:
+        return JSONResponse({"detail": "Open the app at http://127.0.0.1 only."}, status_code=403)
+    origin = request.headers.get("origin")
+    if origin and origin.split("://", 1)[-1] != request.headers.get("host"):
+        return JSONResponse({"detail": "Blocked: the request came from another website."}, status_code=403)
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-clipper") != "1":
+        return JSONResponse({"detail": "Blocked: missing the app's own header. Reload the page."}, status_code=403)
+    return await call_next(request)
+
+
+@app.on_event("startup")
+def _startup():
+    load_history()
+    feedmod.configure(workspace())
+    feedmod.start_auto_check(prefs)
+
+
+# ---------------------------------------------------------------- settings: mode, keys, model choice
+def _local():
+    return config.read_local()
+
+
+def prefs():
+    m = _local().get("models") or {}
+    return {"auto_check": bool(m.get("auto_check", True)), "hide_training": bool(m.get("hide_training", True))}
+
+
+def keys_saved():
+    """{provider: last 4 characters}. The keys themselves never leave config.local.yaml."""
+    return {p: str(v)[-4:] for p, v in (_local().get("keys") or {}).items() if v}
+
+
+def online_ready(loc=None):
+    loc = loc if loc is not None else _local()
+    o = loc.get("online") or {}
+    return bool(o.get("provider") and o.get("model") and o.get("base_url")
+                and (loc.get("keys") or {}).get(o.get("provider")))
+
+
+def settings_view():
+    c, loc = cfg(), _local()
+    o = loc.get("online") or {}
+    return {"mode": c.mode, "label": config.describe_llm(c), "local_model": c.llm.local_model,
+            "online": {k: o.get(k, "") for k in ("provider", "model", "display")}, "online_ready": online_ready(loc),
+            "keys": keys_saved(), "prefs": prefs()}
+
+
+async def _json(request: Request):
+    try:
+        p = await request.json()
+    except ValueError:
+        raise HTTPException(400, "That request wasn't readable. Try again.")
+    if not isinstance(p, dict):
+        raise HTTPException(400, "That request wasn't readable. Try again.")
+    return p
+
+
+def _provider(p):
+    name = str(p.get("provider") or "")
+    if name not in feedmod.KNOWN:
+        raise HTTPException(400, "That provider isn't one this app has reviewed.")
+    return name
+
+
+@app.get("/api/settings")
+def get_settings():
+    return settings_view()
+
+
+@app.post("/api/settings/mode")
+async def set_mode(request: Request):
+    mode = str((await _json(request)).get("mode") or "")
+    if mode not in ("offline", "online"):
+        raise HTTPException(400, "Choose offline or online.")
+    if mode == "online" and not online_ready():
+        raise HTTPException(400, "Online needs a model and its key first. Open the Models page to choose one.")
+    config.update_local(lambda d: d.update(mode=mode))
+    return settings_view()
+
+
+@app.post("/api/settings/key")
+async def save_key(request: Request):
+    p = await _json(request)
+    name, key = _provider(p), str(p.get("key") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_\-.=:+/]{8,512}", key):
+        raise HTTPException(400, "That doesn't look like a key. Copy it again from the provider's page, without spaces.")
+    config.update_local(lambda d: d.setdefault("keys", {}).update({name: key}))
+    return settings_view()
+
+
+@app.post("/api/settings/key/delete")
+async def delete_key(request: Request):
+    name = _provider(await _json(request))
+
+    def drop(d):
+        d.get("keys", {}).pop(name, None)
+        if (d.get("online") or {}).get("provider") == name:
+            d["mode"] = "offline"  # can't stay online without the key
+    config.update_local(drop)
+    return settings_view()
+
+
+@app.post("/api/settings/prefs")
+async def set_prefs(request: Request):
+    p = await _json(request)
+
+    def change(d):
+        m = d.setdefault("models", {})
+        for k in ("auto_check", "hide_training"):
+            if k in p:
+                m[k] = bool(p[k])
+    config.update_local(change)
+    return settings_view()
+
+
+@app.post("/api/settings/online")
+async def choose_online(request: Request):
+    """Remember which model to use online. The server address comes from the app's own pinned list,
+    never from the request, so a key can only ever be sent to the provider's real address."""
+    p = await _json(request)
+    name, model = _provider(p), str(p.get("model") or "").strip()
+    display = str(p.get("display") or model)[:120]
+    base = feedmod.provider_api(name)
+    if not base:
+        raise HTTPException(400, "This provider can't be chosen right now. Check the list first (or its address changed).")
+    if not re.fullmatch(r"[A-Za-z0-9_\-.:/@+ ()]{1,200}", model):
+        raise HTTPException(400, "Enter the exact model ID, for example llama-3.3-70b or openai/gpt-oss-120b.")
+    config.update_local(lambda d: d.update(online={"provider": name, "base_url": base, "model": model, "display": display}))
+    return settings_view()
+
+
+@app.get("/api/models")
+def get_models():
+    c = cfg()
+    return feedmod.view(keys_saved(), prefs()["hide_training"], c.llm.local_model,
+                        feedmod.parse_size_b(c.llm.local_model or "") or 14.0)
+
+
+@app.post("/api/models/refresh")
+def refresh_models():
+    feedmod.refresh()
+    return get_models()
+
+
+@app.post("/api/models/test")
+async def test_model(request: Request):
+    """Sends one tiny made-up message (nothing of yours) to check the key and model work."""
+    p = await _json(request)
+    name, model = _provider(p), str(p.get("model") or "").strip()
+    base, key = feedmod.provider_api(name), (_local().get("keys") or {}).get(name)
+    if not base:
+        raise HTTPException(400, "This provider can't be chosen right now.")
+    if not key:
+        raise HTTPException(400, "Save the key first.")
+    if not model:
+        raise HTTPException(400, "Enter the model ID first.")
+    c = config.Config({"base_url": base, "model": model, "api_key": key, "temperature": 0.2, "timeout": 60,
+                       "online": True, "provider": name, "num_ctx": 8192})
+    t0 = time.time()
+    try:
+        out = llm.chat(c, [{"role": "system", "content": "You are a connection test. Reply with one JSON object only."},
+                           {"role": "user", "content": 'Return {"ok": true, "word": "<any single word>"}'}], attempts=2)
+    except llm.LLMError as e:
+        return {"ok": False, "message": str(e)}
+    if not isinstance(out, dict):
+        return {"ok": False, "message": "It answered, but not in the format this app needs."}
+    return {"ok": True, "seconds": round(time.time() - t0, 1), "message": "Works. The model answered correctly."}
+
+
+@app.post("/api/models/resolve")
+async def resolve_model(request: Request):
+    """Finds the provider's exact model IDs that match a name from the list (needs the saved key)."""
+    p = await _json(request)
+    name, wanted = _provider(p), str(p.get("name") or "")
+    base, key = feedmod.provider_api(name), (_local().get("keys") or {}).get(name)
+    if not base or not key:
+        raise HTTPException(400, "Save the key first.")
+    try:
+        ids = llm.list_models(base, key)
+    except llm.LLMError as e:
+        raise HTTPException(400, str(e))
+    norm = lambda s: re.sub(r"[^a-z0-9]", "", re.sub(r"\(.*?\)", "", s.lower()))
+    w = norm(wanted)
+    hits = [i for i in ids if w and (w in norm(i) or norm(i) in w)]
+    hits.sort(key=lambda i: abs(len(norm(i)) - len(w)))
+    return {"matches": hits[:12], "total": len(ids), "all": ids[:80] if not hits else []}
+
+
+@app.get("/api/version")
+def version():
+    """Light check the page repeats: has the app's code changed since this copy started?"""
+    return {"restart_needed": _code_mtime() > BOOT_MTIME + 1,
+            "busy": any(j.get("status") in ("running", "queued") for j in JOBS.values())}
+
+
+@app.get("/api/health")
+def health():
+    c = cfg()
+    out = {"ffmpeg": bool(shutil.which("ffmpeg")), "model": config.describe_llm(c), "mode": c.mode}
+    try:
+        llm.check(c.llm)
+        out["llm"] = {"ok": True}
+    except llm.LLMError as e:
+        out["llm"] = {"ok": False, "error": str(e)}
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.used,memory.total", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=5)
+        name, used, total = [x.strip() for x in r.stdout.strip().splitlines()[0].split(",")]
+        out["gpu"] = {"name": name, "free_gb": round((int(total) - int(used)) / 1024, 1), "total_gb": round(int(total) / 1024, 1)}
+    except Exception:
+        out["gpu"] = None
+    out["disk_free_gb"] = round(shutil.disk_usage(workspace()).free / 2 ** 30)
+    ext = {".mp3", ".wav", ".m4a", ".ogg", ".flac"}
+    out["music"] = len([p for p in Path(c.paths.music).glob("*") if p.suffix.lower() in ext])
+    out["running"] = any(j["status"] == "running" for j in JOBS.values())
+    return out
+
+
+@app.get("/api/probe")
+def probe_video(path: str):
+    p = Path(path.strip().strip('"'))
+    if not p.is_file() or p.suffix.lower() not in VIDEO_EXT:
+        raise HTTPException(400, "That isn't a video file this app can read (mp4, mov, mkv, webm, m4v or avi).")
+    try:
+        w, h, dur = probe(p)
+    except Exception:
+        raise HTTPException(400, "Couldn't read that video.")
+    return {"path": str(p), "name": p.name, "width": w, "height": h, "duration": dur,
+            "size_mb": round(p.stat().st_size / 2 ** 20), "audio": has_audio(p)}
+
+
+@app.post("/api/pick-file")
+def pick_file():
+    """Opens the normal Windows file dialog (in its own process) and returns the chosen path."""
+    script = ("import tkinter as tk\nfrom tkinter import filedialog\nr = tk.Tk(); r.withdraw(); "
+              "r.attributes('-topmost', True)\nprint(filedialog.askopenfilename(title='Choose the episode video', "
+              "filetypes=[('Video', '*.mp4 *.mov *.mkv *.webm *.m4v *.avi'), ('All files', '*.*')]))")
+    r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=900)
+    return {"path": os.path.normpath(r.stdout.strip()) if r.stdout.strip() else ""}
+
+
+@app.put("/api/upload")
+async def upload(request: Request, name: str):
+    safe = re.sub(r"[^\w.\- ]+", "_", Path(name).name)
+    if Path(safe).suffix.lower() not in VIDEO_EXT:
+        raise HTTPException(400, "Choose a video file (mp4, mov, mkv, webm, m4v or avi).")
+    dest_dir = workspace() / "_uploads"
+    dest_dir.mkdir(exist_ok=True)
+    dest = dest_dir / f"{int(time.time())}_{safe}"
+    with open(dest, "wb") as f:
+        async for chunk in request.stream():
+            f.write(chunk)
+    return {"path": str(dest)}
+
+
+@app.post("/api/jobs")
+async def create_job(request: Request):
+    try:
+        p = await request.json()
+    except ValueError:
+        raise HTTPException(400, "That request wasn't readable. Try again.")
+    video = Path(str(p.get("video", "")).strip().strip('"'))
+    if not video.is_file() or video.suffix.lower() not in VIDEO_EXT:
+        raise HTTPException(400, "Choose a video first.")
+    title = (p.get("title") or video.stem).strip()
+    formats = [f for f in (p.get("formats") or []) if f in ("vertical", "landscape")]
+    c = cfg()
+    if c.mode == "online" and not online_ready():
+        raise HTTPException(400, "Online needs a model and its key. Open the Models page to set them up, or switch to Offline.")
+    jid = time.strftime("%Y%m%d-%H%M%S") + "-" + slug(title)
+    job = {
+        "mode": c.mode, "model_label": config.describe_llm(c),  # fixed now: switching later doesn't change this job
+        "id": jid, "title": title, "video": str(video), "out": str(workspace() / jid),
+        "guest": (p.get("guest") or "").strip(), "guest_title": (p.get("guest_title") or "").strip(),
+        "tags": {k: str(v).strip()[:80] for k, v in (p.get("tags") or {}).items()
+                 if k in ("guest_x", "guest_linkedin", "project_x", "project_linkedin") and str(v).strip()},
+        "max_clips": int(p["max_clips"]) if p.get("max_clips") else None, "formats": formats or None,
+        "crop_bottom": float(p["crop_bottom"]) if p.get("crop_bottom") else None,
+        "no_captions": bool(p.get("no_captions")), "skip_llm": False,
+        "status": "queued", "created": time.time(), "stages": blank_stages(), "percent": 0,
+        "message": "Waiting for its turn", "log": [],
+    }
+    with LOCK:
+        JOBS[jid] = job
+        QUEUE.append(jid)
+    save_job(job)
+    kick()
+    return {"id": jid}
+
+
+@app.get("/api/jobs/{jid}")
+def get_job(jid: str):
+    if jid not in JOBS:
+        raise HTTPException(404, "Job not found")
+    return public(JOBS[jid])
+
+
+@app.post("/api/jobs/{jid}/cancel")
+def cancel_job(jid: str):
+    job = JOBS.get(jid)
+    if not job:
+        raise HTTPException(404, "Job not found")
+    if job["status"] == "queued":
+        with LOCK:
+            if jid in QUEUE:
+                QUEUE.remove(jid)
+        job.update(status="cancelled", message="Cancelled", finished=time.time())
+        save_job(job)
+    elif job["status"] == "running":
+        job["cancel"] = True
+        proc = PROCS.get(jid)
+        if proc:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+    return public(job)
+
+
+@app.get("/api/episodes")
+def list_episodes():
+    return episodes()
+
+
+@app.get("/api/episodes/{eid}")
+def get_episode(eid: str):
+    d = episode_dir(eid)
+    meta = next(e for e in episodes() if e["id"] == eid)
+    layout = {}
+    if (d / "layout.json").exists():
+        layout = json.loads((d / "layout.json").read_text(encoding="utf-8"))
+    return {**meta, "layout": layout.get("type"), "clip_list": clip_details(d),
+            "job": public(JOBS[eid]) if eid in JOBS else None}
+
+
+def _recycle(path):
+    """Move a folder or file to the Windows Recycle Bin, so a delete can be undone from there."""
+    path = Path(path)
+    kind = "DeleteDirectory" if path.is_dir() else "DeleteFile"
+    ps = ("Add-Type -AssemblyName Microsoft.VisualBasic; "
+          f"[Microsoft.VisualBasic.FileIO.FileSystem]::{kind}($env:CLIPPER_DEL, 'OnlyErrorDialogs', 'SendToRecycleBin')")
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True,
+                       timeout=120, env={**os.environ, "CLIPPER_DEL": str(path)})
+    if r.returncode != 0 or path.exists():
+        raise HTTPException(500, "Windows could not move it to the Recycle Bin. Close anything using those files and try again.")
+
+
+@app.delete("/api/episodes/{eid}")
+def delete_episode(eid: str):
+    """Moves an episode's folder to the Recycle Bin and forgets it. Running work must be cancelled first."""
+    d = episode_dir(eid)
+    job = JOBS.get(eid)
+    if any(j["status"] in ("running", "queued") and (j["id"] == eid or j.get("episode") == eid) for j in JOBS.values()):
+        raise HTTPException(400, "This episode is still being made. Cancel it first, then delete it.")
+    roots = [workspace(), *library_roots()]
+    if d in roots or not any(r in d.parents for r in roots):
+        raise HTTPException(400, "That folder can't be deleted from here.")
+    removed_source = False
+    uploads = workspace() / "_uploads"
+    src = Path(job["video"]) if job and job.get("video") else None
+    _recycle(d)
+    with LOCK:
+        JOBS.pop(eid, None)
+        if eid in QUEUE:
+            QUEUE.remove(eid)
+    if src and src.is_file() and uploads in src.resolve().parents:
+        still_used = any(j.get("video") == str(src) for j in JOBS.values())
+        if not still_used:
+            try:
+                _recycle(src)
+                removed_source = True
+            except HTTPException:
+                pass
+    return {"ok": True, "removed_source": removed_source}
+
+
+# ---------------------------------------------------------------- keyword clips
+def _transcript(d):
+    p = d / "transcript.json"
+    if not p.is_file():
+        raise HTTPException(400, "This episode has no saved transcript, so it can't be searched.")
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        raise HTTPException(400, "The saved transcript can't be read.")
+
+
+def _episode_clips(d):
+    sel = d / "selection.json"
+    return json.loads(sel.read_text(encoding="utf-8")) if sel.exists() else []
+
+
+@app.get("/api/episodes/{eid}/search")
+def search_episode(eid: str, q: str = ""):
+    """Where a word or phrase was said. Plain text matching on the saved transcript: instant, no model."""
+    d = episode_dir(eid)
+    if not keyword.terms(q):
+        raise HTTPException(400, "Type a word or phrase of at least two letters.")
+    clips = _episode_clips(d)
+    found = keyword.search(_transcript(d), q[:200])
+    segs, sc = _transcript(d), cfg().select
+    for m in found[:60]:
+        m["clip"] = keyword.overlapping(m["time"], clips)
+        m["suggest"] = keyword.suggest(segs, m["time"], sc)
+    return {"mentions": found[:60], "total": len(found), "video_ok": bool(_source_video(eid)),
+            "max": keyword.MAX_MOMENTS, "min_len": sc.min_len, "max_len": sc.max_len, "shortest": keyword.MIN_MANUAL}
+
+
+SOURCES = {}  # episode id -> a video the user chose for an episode the app didn't make
+
+
+def _source_video(eid):
+    path = SOURCES.get(eid) or (JOBS.get(eid) or {}).get("video")
+    return Path(path) if path and Path(path).is_file() else None
+
+
+@app.get("/api/episodes/{eid}/transcript")
+def episode_transcript(eid: str):
+    return {"lines": keyword.lines(_transcript(episode_dir(eid)))}
+
+
+@app.post("/api/episodes/{eid}/source")
+async def set_source(eid: str, request: Request):
+    episode_dir(eid)
+    p = Path(str((await _json(request)).get("path") or "").strip().strip('"'))
+    if not p.is_file() or p.suffix.lower() not in VIDEO_EXT:
+        raise HTTPException(400, "Choose a video file.")
+    SOURCES[eid] = str(p)
+    return {"ok": True}
+
+
+@app.get("/api/episodes/{eid}/source")
+def episode_source(eid: str):
+    """The episode video itself, so a highlighted stretch can be played before clipping it."""
+    episode_dir(eid)
+    p = _source_video(eid)
+    if not p:
+        raise HTTPException(404, "The episode video can't be found.")
+    return FileResponse(p, headers={"Cache-Control": "no-cache"})  # supports seeking (Range requests)
+
+
+@app.post("/api/episodes/{eid}/keyword")
+async def make_keyword_clips(eid: str, request: Request):
+    """Queue a run that adds clips around the chosen mentions to this episode."""
+    p = await _json(request)
+    d = episode_dir(eid)
+    q = re.sub(r"\s+", " ", str(p.get("q") or "")).strip()[:200]
+    if not keyword.terms(q):
+        raise HTTPException(400, "Type a word or phrase first.")
+    try:
+        at = sorted({round(float(t), 2) for t in (p.get("times") or [])})
+        ranges = sorted({(round(float(r[0]), 2), round(float(r[1]), 2)) for r in (p.get("ranges") or [])})
+    except (TypeError, ValueError, IndexError, KeyError):
+        raise HTTPException(400, "Choose the mentions again.")
+    if not at and not ranges:
+        raise HTTPException(400, "Tick at least one mention.")
+    if len(at) + len(ranges) > keyword.MAX_MOMENTS:
+        raise HTTPException(400, f"Choose up to {keyword.MAX_MOMENTS} mentions at a time.")
+    segs = _transcript(d)
+    for a, b in ranges:
+        why = keyword.check_range(segs, a, b, cfg().select.max_len)
+        if why:
+            raise HTTPException(400, why)
+    base = JOBS.get(eid) or {}
+    video = Path(str(p.get("video") or SOURCES.get(eid) or base.get("video") or "").strip().strip('"'))
+    if not video.is_file() or video.suffix.lower() not in VIDEO_EXT:
+        raise HTTPException(400, "The episode video can't be found. Choose the video file, then try again.")
+    if any(j["status"] in ("running", "queued") and (j.get("episode") == eid or j["id"] == eid) for j in JOBS.values()):
+        raise HTTPException(400, "This episode already has a run in progress. Wait for it to finish.")
+    c = cfg()
+    if c.mode == "online" and not online_ready():
+        raise HTTPException(400, "Online needs a model and its key. Open the Models page to set them up, or switch to Offline.")
+    formats = base.get("formats") or [f for f in ("vertical", "landscape") if (d / f"clip_01_{f}.mp4").exists()]
+    meta = next(e for e in episodes() if e["id"] == eid)
+    jid = "kw-" + time.strftime("%Y%m%d-%H%M%S") + "-" + slug(q, 20)
+    job = {
+        "id": jid, "task": True, "episode": eid, "keyword": q, "at": at, "ranges": ranges,
+        "mode": c.mode, "model_label": config.describe_llm(c),
+        "title": f"{meta['title']}: clips about \"{q}\"", "video": str(video), "out": str(d),
+        "guest": base.get("guest", ""), "guest_title": base.get("guest_title", ""), "tags": base.get("tags") or {},
+        "max_clips": None, "formats": formats or None, "crop_bottom": base.get("crop_bottom"),
+        "no_captions": bool(base.get("no_captions")), "skip_llm": False,
+        "status": "queued", "created": time.time(), "stages": blank_stages(), "percent": 0,
+        "message": "Waiting for its turn", "log": [],
+    }
+    with LOCK:
+        JOBS[jid] = job
+        QUEUE.append(jid)
+    kick()
+    return {"id": jid}
+
+
+@app.post("/api/episodes/{eid}/open")
+def open_folder(eid: str):
+    os.startfile(str(episode_dir(eid)))  # Windows Explorer
+    return {"ok": True}
+
+
+@app.post("/api/episodes/{eid}/reveal")
+async def reveal_file(eid: str, request: Request):
+    """Opens Explorer with one of this episode's clip videos selected, ready to drag into an upload page."""
+    name = str((await _json(request)).get("file") or "")
+    if not re.fullmatch(r"clip_\d\d_(vertical|landscape)\.mp4", name):
+        raise HTTPException(400, "That isn't one of this episode's clip videos.")
+    p = episode_dir(eid) / name
+    if not p.is_file():
+        raise HTTPException(404, "That video isn't here.")
+    subprocess.Popen(["explorer", f"/select,{os.path.normpath(p)}"])  # Explorer returns 1 even when it works
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- publishing (Buffer + Cloudflare R2)
+def _pub_call(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except (publishing.PublishError, buffer.BufferError, hosting.HostingError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/publishing")
+def get_publishing():
+    return publishing.view()
+
+
+@app.post("/api/publishing/buffer")
+async def pub_connect(request: Request):
+    return _pub_call(publishing.connect_buffer, (await _json(request)).get("key"))
+
+
+@app.post("/api/publishing/buffer/map")
+async def pub_map(request: Request):
+    return _pub_call(publishing.set_mapping, await _json(request))
+
+
+@app.post("/api/publishing/r2")
+async def pub_r2(request: Request):
+    p = await _json(request)
+    return _pub_call(publishing.save_r2, {k: str(p.get(k) or "") for k in hosting.FIELDS})
+
+
+@app.post("/api/publishing/r2/test")
+def pub_r2_test():
+    steps = hosting.test(publishing.read().get("r2") or {})
+    return {"ok": all(ok for _, ok, _ in steps), "steps": [{"step": s, "ok": ok, "detail": d} for s, ok, d in steps]}
+
+
+@app.post("/api/publishing/forget")
+async def pub_forget(request: Request):
+    what = str((await _json(request)).get("what") or "")
+    if what not in ("buffer", "r2"):
+        raise HTTPException(400, "Choose buffer or r2.")
+    return publishing.forget(what)
+
+
+@app.get("/api/episodes/{eid}/publishing")
+def get_clip_publishing(eid: str):
+    return publishing.load_record(episode_dir(eid))
+
+
+PUB_JOBS = {}
+
+
+def _start_pub(fn):
+    """Run a send in the background so the screen can show a progress bar. Returns {job: id}."""
+    for k in [k for k, j in PUB_JOBS.items() if time.time() - j["t"] > 3600]:
+        PUB_JOBS.pop(k, None)                       # forget old finished sends
+    jid = os.urandom(6).hex()
+    job = PUB_JOBS[jid] = {"state": "running", "frac": 0.0, "msg": "Starting", "result": None, "error": "", "t": time.time()}
+
+    def progress(frac, msg):
+        job["frac"], job["msg"] = round(frac, 3), msg
+
+    def run():
+        try:
+            job["result"] = fn(progress)
+            job["state"] = "done"
+        except (publishing.PublishError, buffer.BufferError, hosting.HostingError) as e:
+            job["error"], job["state"] = str(e), "error"
+        except Exception:                           # noqa: BLE001 - never leave the bar spinning
+            job["error"], job["state"] = "Something went wrong while sending. Try again.", "error"
+    threading.Thread(target=run, daemon=True).start()
+    return {"job": jid}
+
+
+@app.get("/api/publishing/jobs/{jid}")
+def pub_job(jid: str):
+    j = PUB_JOBS.get(jid)
+    if not j:
+        raise HTTPException(404, "That send is no longer tracked.")
+    return {k: j[k] for k in ("state", "frac", "msg", "result", "error")}
+
+
+@app.post("/api/episodes/{eid}/publish")
+async def publish_clip(eid: str, request: Request):
+    p = await _json(request)
+    d = episode_dir(eid)
+    try:
+        n = int(p.get("clip"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Which clip?")
+    clip = next((c for c in clip_details(d) if c["n"] == n), None)
+    if not clip:
+        raise HTTPException(404, "Clip not found.")
+    secs = (clip["end"] - clip["start"]) if clip.get("start") is not None and clip.get("end") is not None else None
+    items = p.get("items")
+    if not isinstance(items, list) or not items:
+        raise HTTPException(400, "Choose at least one platform.")
+    # no confirmation step for the app's own clips (removed by the owner); the checklist stays in the copy file
+    return _start_pub(lambda pr: publishing.schedule(d, eid, n, secs, items[:3], True, progress=pr))
+
+
+@app.post("/api/publishing/post")
+async def publish_video(request: Request):
+    """Send any video from this PC (not one of the app's clips) to Buffer."""
+    p = await _json(request)
+    video = Path(str(p.get("path") or "").strip().strip('"'))
+    if not video.is_file():
+        raise HTTPException(400, "Choose a video first.")
+    if video.suffix.lower() not in (".mp4", ".mov"):
+        raise HTTPException(400, "Buffer takes MP4 or MOV videos. Convert this one first.")
+    items = p.get("items")
+    if not isinstance(items, list) or not items:
+        raise HTTPException(400, "Choose at least one platform.")
+    try:
+        secs = probe(video)[2]
+    except Exception:
+        raise HTTPException(400, "Couldn't read that video.")
+    d = workspace() / "_posts"
+    d.mkdir(exist_ok=True)
+    label = "video_" + slug(video.stem, 40)
+    return _start_pub(lambda pr: publishing.schedule(d, "own", 0, secs, items[:3], bool(p.get("confirmed")),
+                                                     video=video, label=label, progress=pr))
+
+
+@app.get("/media/{eid}/{rel:path}")
+def media(eid: str, rel: str):
+    d = episode_dir(eid)
+    p = (d / rel).resolve()
+    if d not in p.parents or not p.is_file():
+        raise HTTPException(404, "File not found")
+    return FileResponse(p, headers={"Cache-Control": "no-cache"})  # supports seeking (Range requests)
+
+
+class FreshStatic(StaticFiles):
+    """The app's own page, script and styles: always re-checked, so an update shows up on reload."""
+
+    def file_response(self, *args, **kwargs):
+        r = super().file_response(*args, **kwargs)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+app.mount("/", FreshStatic(directory=str(Path(__file__).parent / "static"), html=True), name="static")

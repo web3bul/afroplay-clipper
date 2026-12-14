@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Caches (example-clip transcripts etc.) and downloaded model files
+.cache/
+models/
+
+# Rendered output: <video>_clips/ folders and any stray media
+*_clips/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.m4a
+*.mp3
+*.wav
+*.ass
+
+# Example clips, your notes about them and assets stay private; keep only templates and folder markers
+examples/**/*
+!examples/**/
+!examples/**/notes.example.txt
+!examples/**/.gitkeep
+assets/**/*
+!assets/**/
+!assets/**/.gitkeep
+
+# App workspace: episodes processed by the app
+workspace/
+
+# Local settings written by the app: contains your API keys. Never commit.
+config.local.yaml
+config.local.yaml.tmp
+
+# Separate projects that happen to sit in this folder
+d8x-launch/

@@ -1,0 +1,9 @@
+# Ollama ignores num_ctx on its OpenAI-compatible /v1 route and defaults to a 4096-token
+# context, which is too small for the selection prompt (~5k tokens with few-shot examples).
+# This derived model bakes in an 8192-token context. Create it once:
+#
+#   ollama create qwen2.5:14b-8k -f ollama/qwen2.5-14b-8k.Modelfile
+#
+# VRAM on the RTX 3060: about 10.3 GB loaded (weights ~9 GB + 8k KV cache).
+FROM qwen2.5:14b
+PARAMETER num_ctx 8192

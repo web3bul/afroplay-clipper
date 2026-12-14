@@ -1,0 +1,162 @@
+# Local AI Clipper config. All tunables live here; modules read them via src.config.load().
+# Relative paths resolve against this file's folder.
+
+paths:
+  examples_good: examples/good
+  examples_bad: examples/bad
+  profile: afroplay_profile.md
+  sfx: assets/sfx
+  music: assets/music
+  cache: .cache            # cached example transcripts etc.
+
+# OpenAI-compatible endpoint. Default is local Ollama.
+# Switching to a cloud endpoint later = change base_url, model, api_key. Nothing else.
+llm:
+  base_url: http://localhost:11434/v1
+  model: qwen2.5:14b-8k    # qwen2.5:14b with an 8k context, see ollama/qwen2.5-14b-8k.Modelfile
+  api_key: ollama          # Ollama ignores it; any non-empty string works
+  temperature: 0.3
+  num_ctx: 8192            # used for the prompt-budget check. Ollama's /v1 route ignores it,
+                           # so the real context is set in the Modelfile above.
+  timeout: 900
+  unload_after_stage: true # ask Ollama to free VRAM between stages (keep_alive: 0)
+
+transcribe:
+  model: large-v3-turbo
+  language: null           # null = auto-detect
+  vad_filter: true
+
+select:
+  min_len: 40              # seconds
+  max_len: 180             # hard cap
+  typical_max: 90          # most clips land 40-90s...
+  long_min_score: 8        # ...anything longer must score at least this
+  window: 480              # ~8 min transcript chunks
+  overlap: 180             # = max_len, so a long story is never split across chunks
+  clips_per_chunk: 3
+  window_online: 900       # ~15 min chunks when the model runs online (bigger context, fewer requests)
+  clips_per_chunk_online: 5
+  max_clips: 8
+  min_score: 6             # drop clips scored below this
+  hook_search: 30          # seconds after the LLM's start to look for the named hook sentence
+  prompt_block: 10         # merge Whisper's ~2s segments into ~10s lines for the prompt only
+  extend_slack: 30         # a too-short pick may have its END extended up to this far past min_len
+
+examples:                  # few-shot reference clips injected into the selection prompt
+  max_good: 4
+  max_bad: 2
+  head_words: 60           # transcript excerpt per example: first N words ...
+  tail_words: 25           # ... plus last N words (shows how good clips end)
+
+layout:                    # Stage 2: detected once per episode, see <out>/layout.png
+  type: auto               # auto | streamyard | wide | single
+  boxes: null              # manual StreamYard boxes if detection fails: [[x, y, w, h], ...] as frame fractions
+
+speakers:                  # active-speaker framing for the vertical crop
+  fps: 8                   # face samples per second
+  min_detection_confidence: 0.3   # MediaPipe; 0.5 missed many 3/4-profile faces in testing
+  activity_window: 0.8     # seconds of mouth movement used to judge who is talking
+  min_activity: 0.012      # mouth movement below this is not talking
+  dominance: 1.3           # the talker must move their mouth this much more than the other person
+  switch_after: 1.2        # the other person must talk this long before we cut to them
+  min_shot: 2.0            # no shot shorter than this (except reactions)
+
+reactions:                 # cut to the listener on a clear smile / laugh / surprise
+  enabled: true
+  threshold: 0.25          # expression above the person's own resting face (0-1)
+  min_hold: 0.5            # expression must last this long
+  length: 1.5              # reaction shot length (s)
+  min_gap: 10              # at most one reaction per this many seconds
+  no_reaction_before: 3    # keep the hook on the speaker
+
+edit:                      # Stage 3: chosen by the LLM edit pass, checked against word timings
+  flash_forward: true      # open with ~1s of the clip's best line, then cut to the start
+  flash_min: 0.5            # the teaser is always a whole phrase, never trimmed
+  flash_max: 1.8
+  flash_zoom: 1.0          # 1.0 = no zoom on the teaser (zooms are switched off)
+  zoom: false              # punch-in and filler zooms: OFF by request (set true to bring them back)
+  zoom_scale: 1.15
+  zoom_filler_scale: 1.08  # subtle zoom that fills long static stretches
+  zoom_ease: 0.3           # seconds to ease in / out
+  loud_z: 1.8              # loudness peak threshold (z-score) for extra zooms
+  max_static: 7            # never longer than this without a cut, zoom or pop-up
+  popups: true
+  popup_max: 3
+
+graphics:
+  word_highlight: true     # the word being spoken is drawn in the accent colour
+  popup_secs: 1.3
+  lower_third: true        # guest name + title; only shown when --guest is given
+  lower_third_at: 3.5      # seconds after the clip starts (after the hook)
+  lower_third_secs: 4.0
+  progress_bar: true
+
+broll:                     # Stage 4: local stills, SDXL-Lightning 4-step (OpenRAIL++, commercial OK)
+  enabled: true
+  max_per_clip: 2
+  secs: 3.0                # full-screen cutaway length
+  not_before: 3.5          # keep the hook on the speaker
+  ken_burns: 0.08          # slow push-in over the cutaway (8%)
+  max_tries: 3             # regenerate if a face is detected, then drop the image
+  style: "cinematic photo, natural light, shallow depth of field, warm tones"   # keep short: shares a 77-token budget
+
+sound:                     # Stage 4
+  enabled: true
+  sfx: true                # files in assets/sfx whose NAME STARTS WITH whoosh / pop / hit, else synthesised
+  music: true              # needs royalty-free tracks in assets/music; skipped if empty
+  music_rel_db: -22        # bed level in pauses, dB below the clip's speech loudness. Lower = quieter (-26 barely there, -16 noticeable)
+  duck_threshold: 0.02     # speech level (linear) that starts ducking the music
+  duck_ratio: 4            # pushes the music well down while someone talks
+  whoosh_db: -22
+  pop_db: -24
+  hit_db: -20
+  lufs: -14                # final loudness (TikTok / IG / X)
+
+brand:
+  accent: "#FF6B00"        # AfroPlay vivid orange: spoken-word highlight, pop-up and name boxes, progress bar
+  dark: "#0F0502"          # AfroPlay deep brown-black: text on orange boxes, caption outline, title box
+  font: Arial Black        # must be installed in Windows (assets/fonts is not wired yet)
+
+render:
+  formats: [vertical, landscape]   # both rendered in one pass, always the same length
+  captions: true
+  crop_bottom: 0.0         # cut this fraction off the source bottom first (e.g. 0.17 if the
+                           # source already has burned-in captions). CLI: --crop-bottom
+  # caption_size / caption_margin are fractions of frame height
+  vertical:                # TikTok / IG
+    size: [1080, 1920]
+    words_per_line: 3
+    caption_size: 0.042    # ~80px
+    caption_margin: 0.22   # sits above the TikTok UI
+  landscape:               # X / LinkedIn: smaller captions
+    size: [1920, 1080]
+    words_per_line: 5
+    caption_size: 0.05     # ~54px
+    caption_margin: 0.07
+  # noise removal on the interview itself (FFmpeg filters, runs locally). "" switches one off.
+  voice_cleanup: "highpass=f=80,afftdn=nr=16:nf=-38"   # low rumble + steady hiss / hum. Stronger: nr=20:nf=-35. Too "watery": nr=12:nf=-40
+  picture_cleanup: "hqdn3d=2:1.5:5:4,unsharp=5:5:0.35:5:5:0"  # light grain removal, then a touch of sharpness back
+  nvenc: {preset: p5, cq: 21}
+  x264: {preset: veryfast, crf: 20}
+  audio_bitrate: 160k
+
+copy:
+  brand: AfroPlay
+  show: Onchain Africa
+  host: Web3bull
+  x_handle: "@Afro_Play"
+  signoff: Africa is building.   # appended to every X post by code
+  temperature: 0.6               # a bit more creative than clip selection
+  x_max_chars: 280
+  linkedin_link_line: "Full episode: link in comments."
+  hashtags:                      # [min, max] per post; extras are cut, too few is flagged
+    tiktok: [3, 6]
+    instagram: [3, 8]
+    x: [1, 3]
+    linkedin: [5, 10]
+    youtube: [2, 5]       # a Short also gets #Shorts added
+
+ui:                        # the local app (start_clipper.bat)
+  port: 8765
+  workspace: workspace     # new episodes are processed here (gitignored)
+  extra_library: []        # extra folders of finished runs to list in the app; set yours in config.local.yaml

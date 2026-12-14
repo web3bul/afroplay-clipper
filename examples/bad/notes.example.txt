@@ -1,0 +1,7 @@
+Notes on BAD example clips (optional). Same format as examples/good/notes.txt:
+a line "## <exact filename>" followed by why it should be avoided. Anything above the first "##" is ignored.
+
+Example:
+
+## ep07_feature_tour.mp4
+Pitch talk. Opens on "So basically our platform...". No story, no stakes.
