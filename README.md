@@ -1,5 +1,15 @@
 # AfroPlay Clipper
 
+## Download for Windows
+
+**[Download AfroPlay Clipper](https://github.com/web3bul/afroplay-clipper/releases/tag/v0.1.1)** and open `AfroPlay-Clipper-Setup.exe`. It's an early test version, free for 30 days.
+
+You need Windows 10 or 11 and an internet connection. A graphics card is optional. The download page has the install steps.
+
+The rest of this page is about the source code, an earlier version of the project with its own setup.
+
+## About the project
+
 Turns a long founder interview into ready-to-post short clips and post copy, on your own computer.
 
 It was built for [Onchain Africa](https://x.com/Afro_Play), AfroPlay's interview show with African Web3 founders. Cutting one episode into good clips by hand takes hours. This does the first pass: it finds the strong moments, frames the speaker, adds captions, and writes the posts. A person reviews and publishes.
