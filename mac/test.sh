@@ -2,7 +2,7 @@
 # Uses the built app like a person would, on GitHub's Mac: set it up, make a clip, look at it, delete it, quit.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-TOP=$PWD; R=$TOP/results; APP="$TOP/out/AfroPlay Clipper.app"; EXE="$APP/Contents/MacOS/AfroPlay Clipper"
+TOP=$PWD; R=$TOP/${1:-results}; mkdir -p "$R"; APP="$TOP/out/AfroPlay Clipper.app"; EXE="$APP/Contents/MacOS/AfroPlay Clipper"
 DIR="$HOME/Library/Application Support/AfroPlay Clipper"; U=http://127.0.0.1:8765; bad=0
 rm -f "$R/passed" "$R"/*.jpg "$R"/*.png "$R"/*.txt
 sw_vers; sysctl -n machdep.cpu.brand_string

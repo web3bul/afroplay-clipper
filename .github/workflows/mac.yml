@@ -6,21 +6,28 @@ permissions:
   contents: write        # only to save the results on this branch
 jobs:
   build:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      R: results/${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: mkdir -p results && bash mac/build.sh "$(cat VERSION)" 2>&1 | tee results/build.log
+        run: rm -rf "$R"; mkdir -p "$R" && bash mac/build.sh "$(cat VERSION)" 2>&1 | tee "$R/build.log"
         shell: bash
       - name: Install and make a clip
-        run: bash mac/test.sh 2>&1 | tee results/test.log
+        run: bash mac/test.sh "$R" 2>&1 | tee "$R/test.log"
         shell: bash
       - name: Save the results
         if: always()
         run: |
-          rm -rf download; mkdir download
-          [ -f results/passed ] && cp out/AfroPlay-Clipper-Mac.zip download/ || true
+          if [ -f "$R/passed" ]; then mkdir -p "download/${{ matrix.os }}"; cp out/AfroPlay-Clipper-Mac.zip "download/${{ matrix.os }}/"; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A results download && git commit -qm "Results of the Mac test" && git push
+          git add -A results download 2>/dev/null || git add -A results
+          git commit -qm "Results of the Mac test (${{ matrix.os }})"
+          for i in 1 2 3 4; do git pull -q --rebase origin mac-test && git push -q && break; sleep 5; done
