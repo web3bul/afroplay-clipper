@@ -1,10 +1,15 @@
 # AfroPlay Clipper
 
-## Download for Windows
+## Download for Mac and Windows
 
-**[Download AfroPlay Clipper](https://github.com/web3bul/afroplay-clipper/releases)** and open `AfroPlay-Clipper-Setup.exe`. It's an early test version, free for 30 days.
+**[Download AfroPlay Clipper](https://github.com/web3bul/afroplay-clipper/releases)**. It's an early test version, free for 30 days.
 
-You need Windows 10 or 11 and an internet connection. A graphics card is optional. The download page has the install steps, with the newest version first.
+| Your computer | File to download |
+|---|---|
+| **Mac** with an Apple chip (M1 or newer) and macOS 15 or newer | `AfroPlay-Clipper-Mac.zip` |
+| **Windows** 10 or 11, 64-bit | `AfroPlay-Clipper-Setup.exe` |
+
+You also need an internet connection. The download page has the install steps for both, including how to get past the warning the first time you open it.
 
 The rest of this page is about the source code, an earlier version of the project with its own setup.
 
