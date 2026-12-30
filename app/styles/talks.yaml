@@ -1,0 +1,21 @@
+name: Talks and lessons
+description: One clear idea per clip, from talks, classes and tutorials.
+look: {accent: "#FFB020", dark: "#14213D", text: "#FFFFFF", font: Segoe UI, caption_size: medium, caption_position: bottom,
+  caption_style: box, uppercase: false, words_per_line: 5, word_highlight: true, popups: true, progress_bar: true,
+  name_tag: true, teaser: false, broll: false, music: true, music_mood: calm, sound_effects: false}
+content:
+  about: A talk, lesson, sermon or tutorial, usually one speaker.
+  look_for: |-
+    - One idea explained from start to finish
+    - A simple example or comparison that makes it click
+    - A common mistake and how to fix it
+    - A line worth writing down
+  avoid: |-
+    - Housekeeping, thank-yous and slides being set up
+    - Points that depend on something shown earlier
+  min_len: 30
+  typical_max: 80
+  max_len: 170
+  max_clips: 8
+voice: {tone: "calm, clear and useful. Say what the viewer will learn.", strict_claims: true}
+platforms: [tiktok, instagram, linkedin, youtube]

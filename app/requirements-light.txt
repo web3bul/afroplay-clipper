@@ -1,0 +1,9 @@
+# Lighter PC: everything except the image model and the NVIDIA libraries (about 1 GB instead of 8+).
+#   pip install -r requirements-light.txt      then switch on Lighter PC on the Models page
+faster-whisper>=1.1.0
+mediapipe>=0.10.14
+requests
+pyyaml
+fastapi
+uvicorn
+boto3>=1.34

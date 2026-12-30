@@ -1,0 +1,26 @@
+name: Mac test build
+on:
+  push:
+    branches: [mac-test]
+permissions:
+  contents: write        # only to save the results on this branch
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: mkdir -p results && bash mac/build.sh "$(cat VERSION)" 2>&1 | tee results/build.log
+        shell: bash
+      - name: Install and make a clip
+        run: bash mac/test.sh 2>&1 | tee results/test.log
+        shell: bash
+      - name: Save the results
+        if: always()
+        run: |
+          rm -rf download; mkdir download
+          [ -f results/passed ] && cp out/AfroPlay-Clipper-Mac.zip download/ || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A results download && git commit -qm "Results of the Mac test" && git push

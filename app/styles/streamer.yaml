@@ -1,0 +1,23 @@
+name: Streamer
+description: Short, loud, funny moments and big reactions from live streams.
+look: {accent: "#A3FF12", dark: "#0A0A0A", text: "#FFFFFF", font: Impact, caption_size: large, caption_position: bottom,
+  caption_style: outline, uppercase: true, words_per_line: 2, word_highlight: true, popups: true, progress_bar: false,
+  name_tag: false, teaser: true, broll: false, music: true, music_mood: match, sound_effects: true}
+content:
+  about: A live stream with a streamer reacting, gaming, chatting or doing challenges.
+  look_for: |-
+    - Shouting, laughing, shock, rage or hype
+    - A joke, a roast or something going wrong
+    - A bet, a dare or a challenge and how it ends
+    - A surprising thing said to chat or to a guest
+  avoid: |-
+    - Reading out donations and subscriptions
+    - Waiting, loading screens and quiet gameplay
+    - Anything where the payoff isn't in the clip
+  min_len: 12
+  typical_max: 40
+  max_len: 75
+  max_clips: 12
+  loud_moments: true
+voice: {tone: "fast, playful and hyped, the way fans talk. One short line is enough.", emoji: true}
+platforms: [tiktok, instagram, youtube, x]

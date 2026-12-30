@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>AfroPlay Clipper</string>
+  <key>CFBundleDisplayName</key><string>AfroPlay Clipper</string>
+  <key>CFBundleIdentifier</key><string>com.afroplay.clipper</string>
+  <key>CFBundleExecutable</key><string>AfroPlay Clipper</string>
+  <key>CFBundleIconFile</key><string>clipper</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>NSDesktopFolderUsageDescription</key><string>To read the video you chose.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>To read the video you chose.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>To read the video you chose, and to save clips you download.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>To read the video you chose.</string>
+</dict></plist>

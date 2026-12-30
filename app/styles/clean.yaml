@@ -1,0 +1,19 @@
+name: Clean
+description: No branding. A safe start for any kind of video.
+look: {accent: "#FFD400", dark: "#101010", text: "#FFFFFF", font: Arial Black, caption_size: medium, caption_position: bottom,
+  caption_style: outline, uppercase: false, words_per_line: 3, word_highlight: true, popups: false, progress_bar: false,
+  name_tag: true, teaser: false, broll: false, music: true, music_mood: match, sound_effects: false}
+content:
+  look_for: |-
+    - A complete moment that makes sense on its own
+    - Something funny, surprising, useful or moving
+    - A clear start and a clear payoff
+  avoid: |-
+    - Greetings, sponsor reads and dead air
+    - Moments that need earlier context
+  min_len: 20
+  typical_max: 60
+  max_len: 120
+  max_clips: 8
+voice: {tone: "short, natural sentences. A punchy first line. Friendly and plain."}
+platforms: [tiktok, instagram, youtube]

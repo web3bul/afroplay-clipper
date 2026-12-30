@@ -1,0 +1,22 @@
+name: Podcast
+description: Strong opinions, stories and advice from conversations.
+look: {accent: "#38BDF8", dark: "#0B1220", text: "#FFFFFF", font: Segoe UI Black, caption_size: medium, caption_position: bottom,
+  caption_style: outline, uppercase: false, words_per_line: 4, word_highlight: true, popups: true, progress_bar: true,
+  name_tag: true, teaser: true, broll: false, music: true, music_mood: calm, sound_effects: false}
+content:
+  about: A podcast or interview with two or more people talking.
+  look_for: |-
+    - A strong opinion someone will want to argue with
+    - A short personal story with a twist or a lesson
+    - Practical advice said in plain words
+    - A disagreement, or an honest answer to a hard question
+  avoid: |-
+    - Introductions, sponsor reads and plugs
+    - Long set-ups with no payoff
+    - Inside jokes a new listener won't get
+  min_len: 30
+  typical_max: 75
+  max_len: 150
+  max_clips: 8
+voice: {tone: "clear, curious and confident. Lead with the most interesting line.", strict_claims: true}
+platforms: [tiktok, instagram, x, youtube]
