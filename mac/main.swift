@@ -18,7 +18,7 @@ let args = Array(CommandLine.arguments.dropFirst())
 let support = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
 let appDir = support.appendingPathComponent(NAME)
 let resources = Bundle.main.resourceURL!
-let version = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+let VERSION = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
 
 // ---------------------------------------------------------------- small helpers
 func installedVersion() -> String {
@@ -62,7 +62,7 @@ func tail(_ url: URL, _ n: Int = 8) -> String {
 func installer(_ say: @escaping (Double, String) -> Void) -> Process {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/bash")
-    p.arguments = [resources.appendingPathComponent("install.sh").path, resources.path, appDir.path, version]
+    p.arguments = [resources.appendingPathComponent("install.sh").path, resources.path, appDir.path, VERSION]
     let pipe = Pipe()
     p.standardOutput = pipe
     p.standardError = pipe
@@ -118,7 +118,7 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
         showSetup()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        if installedVersion() == version { startApp() }
+        if installedVersion() == VERSION { startApp() }
         else if !installedVersion().isEmpty { install() }       // a newer version was opened: no need to ask again
     }
 
