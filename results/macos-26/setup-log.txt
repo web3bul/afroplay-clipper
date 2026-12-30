@@ -1,0 +1,18 @@
+Setup 0.1.4, macOS 26.7.3, arm64
+== Checking this Mac
+== Copying the app
+== Checking that everything starts
+objc[1883]: Class AVFFrameReceiver is implemented in both /Users/runner/Library/Application Support/AfroPlay Clipper/.venv/lib/python3.11/site-packages/av/.dylibs/libavdevice.62.3.103.dylib (0x1039403a8) and /Users/runner/Library/Application Support/AfroPlay Clipper/.venv/lib/python3.11/site-packages/cv2/.dylibs/libavdevice.63.1.102.dylib (0x10d6f4328). This may cause spurious casting failures and mysterious crashes. One of the duplicates must be removed or renamed.
+objc[1883]: Class AVFAudioReceiver is implemented in both /Users/runner/Library/Application Support/AfroPlay Clipper/.venv/lib/python3.11/site-packages/av/.dylibs/libavdevice.62.3.103.dylib (0x1039403f8) and /Users/runner/Library/Application Support/AfroPlay Clipper/.venv/lib/python3.11/site-packages/cv2/.dylibs/libavdevice.63.1.102.dylib (0x10d6f4378). This may cause spurious casting failures and mysterious crashes. One of the duplicates must be removed or renamed.
+libraries ok
+ffprobe version 9.1-https://www.martin-riedl.de Copyright (c) 2007-2026 the FFmpeg developers
+built with Apple clang version 14.0.0 (clang-1400.0.29.102)
+configuration: --prefix=/Volumes/ffmpeg_arm64/out --pkg-config-flags=--static --extra-version='https://www.martin-riedl.de' --enable-gray --enable-libxml2 --enable-version3 --enable-gpl --enable-openssl --enable-libfreetype --enable-fontconfig --enable-libharfbuzz --enable-libbluray --enable-libsnappy --enable-libsrt --enable-libvmaf --enable-libass --enable-libklvanc --enable-libzimg --enable-libzvbi --enable-libaom --enable-libdav1d --enable-libopenh264 --enable-libopenjpeg --enable-librav1e --enable-libsvtav1 --enable-libvpx --enable-libvvenc --enable-libwebp --enable-libx264 --enable-libx265 --enable-libmp3lame --enable-libopus --enable-libvorbis --enable-libtheora
+libavutil      61. 19.100 / 61. 19.100
+libavcodec     63. 24.100 / 63. 24.100
+libavformat    63. 16.100 / 63. 16.100
+libavdevice    63.  5.100 / 63.  5.100
+libavfilter    12.  8.100 / 12.  8.100
+libswscale     10.  5.100 / 10.  5.100
+libswresample   7.  6.100 /  7.  6.100
+== Ready

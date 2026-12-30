@@ -1,0 +1,105 @@
+ProductName:		macOS
+ProductVersion:		26.7.3
+BuildVersion:		25G342
+Apple M1 (Virtual)
+== set up
+  1%  Checking this Mac
+  3%  Copying the app
+  5%  Getting Python
+ 15%  Getting the app's libraries
+ 16%  Getting the app's libraries
+ 17%  Getting the app's libraries
+ 18%  Getting the app's libraries
+ 19%  Getting the app's libraries
+ 20%  Getting the app's libraries
+ 70%  Getting FFmpeg, the video tool
+ 79%  Getting FFmpeg, the video tool
+ 90%  Checking that everything starts
+100%  Ready
+PASS setup finishes (45 s)
+PASS setup again is quick (2 s)
+Python 3.11.18
+735M	/Users/runner/Library/Application Support/AfroPlay Clipper
+== a made-up video: two Mac voices over a test picture
+PASS test video (41.605034 s)
+== open the app
+PASS the app starts
+{"ffmpeg":true,"model":"Online: test-model (Example AI)","mode":"online","provider":"Example AI","llm":{"ok":true},"gpu":null,"disk_free_gb":95,"music":0,"light":true,"running":false}
+{"public":true,"version":"0.1.4","days":30,"left":30,"over":false,"updates":"","feedback":"https://docs.google.com/forms/d/e/1FAIpQLSdYV-CXdhneSx1JCnL8ypqNuKk4vjnxCiKe6u776H_2b6YiBg/viewform","setup_done":true,"details":{"App version":"0.1.4","macOS":"26.7.3","Mode":"online","Lighter PC":"yes","Days left":30}}
+PASS speech model downloads (11 s)
+{'on': True, 'model': 'small', 'size': 'about 480 MB', 'ready': True, 'pictures': False, 'downloading': False, 'error': ''}
+== make clips
+{"id":"20261230-112022-test-talk"}
+
+took 62 s
+total 96464
+drwxr-xr-x  17 runner  staff       544 Dec 30 11:21 .
+drwxr-xr-x   5 runner  staff       160 Dec 30 11:20 ..
+-rw-r--r--   1 runner  staff       684 Dec 30 11:20 clip_01_copy.md
+-rw-r--r--   1 runner  staff     13814 Dec 30 11:20 clip_01_landscape.ass
+-rw-r--r--   1 runner  staff  33538347 Dec 30 11:21 clip_01_landscape.mp4
+-rw-r--r--   1 runner  staff     12925 Dec 30 11:20 clip_01_vertical.ass
+-rw-r--r--   1 runner  staff  15002697 Dec 30 11:21 clip_01_vertical.mp4
+-rw-r--r--   1 runner  staff       517 Dec 30 11:21 clips.md
+-rw-r--r--   1 runner  staff      1795 Dec 30 11:21 job.json
+-rw-r--r--   1 runner  staff      1915 Dec 30 11:21 job.log
+-rw-r--r--   1 runner  staff        65 Dec 30 11:20 layout.json
+-rw-r--r--   1 runner  staff     20980 Dec 30 11:20 layout.png
+drwxr-xr-x   3 runner  staff        96 Dec 30 11:21 music
+-rw-r--r--   1 runner  staff         2 Dec 30 11:20 rejected.json
+-rw-r--r--   1 runner  staff      2241 Dec 30 11:21 selection.json
+-rw-r--r--   1 runner  staff      1440 Dec 30 11:20 style.json
+-rw-r--r--   1 runner  staff      8150 Dec 30 11:20 transcript.json
+[mode] Online: test-model (Example AI)
+[mode] the episode text goes to the provider above; video, audio and images stay on this PC
+[2026-12-30 11:20:26.535] [ctranslate2] [thread 11430] [warning] Tip: experimental MPS backend is available and often 2x+ faster than CPU on Apple Silicon (varies by workload and hardware). Try device="mps".
+[transcribe] processor only, Whisper small
+[style] Podcast; Lighter PC mode
+[examples] 0 good, 0 bad; profile loaded
+[select] finding moments with test-model
+  prompt budget: ~1752 of 32768 tokens
+  chunk 1/1 (0:00:00 - 0:00:41)  1/1 kept
+[copy] writing posts for 1 clips
+  clip 1: 2 items to verify, 1 warnings
+[edit] choosing flash-forward, zoom lines and pop-ups for 1 clips
+objc[2328]: Class AVFFrameReceiver is implemented in both /Users/runner/Library/Application Support/AfroPlay Clipper/.venv/lib/python3.11/site-packages/av/.dylibs/libavdevice.62.3.103.dylib (0x106cd43a8) and /Users/runner/Library/Application Support/AfroPlay Clipper/.venv/lib/python3.11/site-packages/cv2/.dylibs/libavdevice.63.1.102.dylib (0x10a6dc328). This may cause spurious casting failures and mysterious crashes. One of the duplicates must be removed or renamed.
+objc[2328]: Class AVFAudioReceiver is implemented in both /Users/runner/Library/Application Support/AfroPlay Clipper/.venv/lib/python3.11/site-packages/av/.dylibs/libavdevice.62.3.103.dylib (0x106cd43f8) and /Users/runner/Library/Application Support/AfroPlay Clipper/.venv/lib/python3.11/site-packages/cv2/.dylibs/libavdevice.63.1.102.dylib (0x10a6dc378). This may cause spurious casting failures and mysterious crashes. One of the duplicates must be removed or renamed.
+[layout] single (0 people found), preview: layout.png
+  clip 1: 1 shots, 0 reaction cuts, faces found -
+[render] 1 clips
+  clip 1: 0:00:00-0:00:37  score 8  Start small
+[done] clips saved in: /Users/runner/Movies/AfroPlay Clipper/20261230-112022-test-talk
+PASS vertical clip made
+stream,h264,1080,1920
+stream,aac
+format,37.700000
+PASS landscape clip made
+stream,h264,1920,1080
+stream,aac
+format,37.700000
+Style: Bar,Arial,10
+Style: Cap,Arial Black,54
+Style: Cap,Arial Black,80
+Style: Name,Arial Black,43
+Style: Name,Arial Black,57
+Style: Pop,Arial Black,104
+Style: Pop,Arial Black,70
+Style: Title,Arial,32
+Style: Title,Arial,42
+== close the window the normal way
+PASS quitting stops the app
+== look at the pages
+PASS page new
+PASS page episode
+PASS page models
+PASS page styles
+== stop a job, and the Trash
+PASS a job is running
+{"mode":"online","model_label":"Online: test-model (Example AI)","id":"20261230-
+PASS Cancel stops it
+{"ok":true,"removed_source":false}
+PASS Delete moves it to the Trash
+{"ok":true}
+PASS the first day is remembered
+mac/test.sh: line 79:  2010 Terminated: 15          python3 mac/mock_ai.py
+ALL PASSED

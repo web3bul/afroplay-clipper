@@ -1,0 +1,18 @@
+out/AfroPlay Clipper.app/Contents/Info.plist: OK
+mac/main.swift:381:7: warning: 'allowedFileTypes' was deprecated in macOS 12.0: Use -allowedContentTypes instead [#DeprecatedDeclaration]
+379 |     let p = NSOpenPanel()
+380 |     p.message = "Choose a video"
+381 |     p.allowedFileTypes = VIDEO
+    |       `- warning: 'allowedFileTypes' was deprecated in macOS 12.0: Use -allowedContentTypes instead [#DeprecatedDeclaration]
+382 |     p.level = .modalPanel
+383 |     app.activate(ignoringOtherApps: true)
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+uv-aarch64-apple-darwin.tar.gz: OK
+out/AfroPlay Clipper.app/Contents/Resources/uv: replacing existing signature
+out/AfroPlay Clipper.app: replacing existing signature
+total 31072
+drwxr-xr-x   4 runner  staff       128 Dec 30 11:19 .
+drwxr-xr-x  11 runner  staff       352 Dec 30 11:18 ..
+drwxr-xr-x   3 runner  staff        96 Dec 30 11:18 AfroPlay Clipper.app
+-rw-r--r--   1 runner  staff  14890844 Dec 30 11:19 AfroPlay-Clipper-Mac.zip
